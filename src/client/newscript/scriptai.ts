@@ -118,9 +118,15 @@ async function generate(tokenizer: PreTrainedTokenizer, extractor: FeatureExtrac
 		embedIdx = (embedIdx+2) % (output.length);
 		const lowercolor = getColor(output[embedIdx], output[embedIdx+1]);
 		embedIdx = (embedIdx+2) % (output.length);
-		addImage(curr, curc, uppersrc, uppercolor);
-		addImage(curr + (inv?0:1), curc + (inv?1:0), middlesrc, middlecolor);
-		addImage(curr + 1, curc + 1, lowersrc, lowercolor);
+		if (inv) {
+			addImage(curr + 1, curc + 1, uppersrc, uppercolor);
+			addImage(curr + 1, curc, middlesrc, middlecolor);
+			addImage(curr, curc + 1, lowersrc, lowercolor);
+		} else {
+			addImage(curr, curc, uppersrc, uppercolor);
+			addImage(curr, curc + 1, middlesrc, middlecolor);
+			addImage(curr + 1, curc, lowersrc, lowercolor);
+		}
 		curc += 1+(inv?1:0);
 		inv = !inv;
 		if (!inv && curc+2 >= cols) {
@@ -140,6 +146,7 @@ function addImage(row: number, col: number, src: string, color: string) {
 		cell.setAttribute("style", `grid-row: ${row+1}; grid-column: ${col+1};`);
 		cell.setAttribute("data-row", row.toString());
 		cell.setAttribute("data-col", col.toString());
+		if (row % 2 == 1) cell.classList.add("oddrow");
 		grid.append(cell);
 	}
 	return addToCell(cell, src, color);

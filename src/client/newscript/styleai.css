@@ -36,6 +36,7 @@ a:active { color: var(--c-linka); text-decoration: underline; }
 	border: 3.8px solid currentColor;
 	max-inline-size: 900px;
 	padding: 18px;
+	padding-right: 45.5px;
 	background-color: black;
 	position: relative;
 }
@@ -80,6 +81,10 @@ button:active { background-color: var(--c-0-bga); }
 }
 
 .cell svg circle { stroke: none; fill: var(--color); }
+
+.cell.oddrow {
+	transform: translate(50%, 0);
+}
 
 @property --hueshift {
 	inherits: true;

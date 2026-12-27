@@ -25,7 +25,8 @@ const entries = {
   "newscript/base64": "newscript/entries/base64",
   "newscript/newer": "newscript/entries/newer",
   "newscript/aitest": "newscript/entries/aitest",
-  "newscript/mash": "newscript/entries/mash"
+  "newscript/mash": "newscript/entries/mash",
+  "newscript/eyes": "newscript/entries/eyes"
 } satisfies Record<string, string>;
 
 type HtmlTemplate = true | {
@@ -89,7 +90,8 @@ const html: Record<string, HtmlTemplate> = {
   "newscript/index64": {chunks: ["newscript/base64"]},
   "newscript/indexnew": {chunks: ["newscript/newer"]},
   "newscript/indexai": {chunks: ["newscript/aitest"]},
-  "newscript/indexmash": {chunks: ["newscript/mash"]}
+  "newscript/indexmash": {chunks: ["newscript/mash"]},
+  "newscript/indexeyes": {chunks: ["newscript/eyes"]}
 };
 
 const config: webpack.Configuration = {

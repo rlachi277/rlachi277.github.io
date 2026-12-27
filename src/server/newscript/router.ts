@@ -25,3 +25,7 @@ router.get('/indexai.html', (_, res) => {
 router.get('/indexmash.html', (_, res) => {
 	res.render("newscript/indexmash");
 });
+
+router.get('/indexeyes.html', (_, res) => {
+	res.render("newscript/indexeyes");
+});
