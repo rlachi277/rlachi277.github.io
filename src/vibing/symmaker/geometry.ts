@@ -2,7 +2,7 @@ export type Point = {x: number; y: number};
 export type End = "a" | "b";
 export type Kind = "point" | "line" | "bezier" | "arc";
 type Ends = Record<End, Point>;
-type Link = {end: End; line: number};
+type Link = {end: End; stroke: number};
 
 export type Shape = Ends & (
 	| {kind: "point"}
@@ -11,15 +11,17 @@ export type Shape = Ends & (
 	| {kind: "arc"; center: Point; clockwise: boolean; tangent?: Link}
 );
 export type Stroke = Shape & {id: number};
-export type StraightStroke = Extract<Stroke, {kind: "line"}>;
+export type CurveStroke = Extract<Stroke, {kind: "arc" | "bezier"}>;
+const ends = ["a", "b"] as const;
+export const handleKeys = {a: "c1", b: "c2"} as const;
 export type Axis = {point: Point; direction: Point};
 export type GridSpacing = "8" | "10" | "12";
+export type SnapGuide = {kind: "line" | "circle"; origin?: Point; angle: number; radius: number};
 export type Snap = {
-	mode: "off" | "grid" | "polar";
+	mode: "off" | "grid" | "guides";
 	origin?: Point;
 	spacing: GridSpacing;
-	radius: number;
-	angle: number;
+	guides: [SnapGuide, SnapGuide];
 };
 type SnapOptions = {axis?: Axis; range?: number; original?: Point};
 export type SnapResult = {point: Point; reason?: Point};
@@ -50,7 +52,7 @@ export function inside(point: Point, bounds: CanvasBounds): boolean {
 		&& point.y >= -epsilon && point.y <= canvasHeight + epsilon;
 }
 
-function project(point: Point, axis: Axis): Point {
+export function project(point: Point, axis: Axis): Point {
 	return add(axis.point, scale(axis.direction, dot(subtract(point, axis.point), axis.direction)));
 }
 
@@ -73,7 +75,7 @@ function circleCrossings(axis: Axis, center: Point, radius: number): Point[] {
 	const remaining = radius ** 2 - distance(foot, center) ** 2;
 	if (remaining < -epsilon) return [];
 	const shift = scale(axis.direction, Math.sqrt(Math.max(remaining, 0)));
-	return [add(foot, shift), subtract(foot, shift)];
+	return same(shift, {x: 0, y: 0}) ? [foot] : [add(foot, shift), subtract(foot, shift)];
 }
 
 export function gridLayout(snap: Snap, bounds: CanvasBounds) {
@@ -102,19 +104,23 @@ function nearestPoint(pointer: Point, candidates: Point[], bounds: CanvasBounds)
 		!nearest || distance(pointer, point) < distance(pointer, nearest) ? point : nearest, undefined);
 }
 
-export function angleGuide(snap: Snap): Axis {
-	const radians = snap.angle * Math.PI / 180;
-	return {point: snap.origin ?? middle, direction: {x: Math.cos(radians), y: -Math.sin(radians)}};
+export function angleGuide(guide: SnapGuide): Axis {
+	const radians = guide.angle * Math.PI / 180;
+	return {point: guide.origin ?? middle, direction: {x: Math.cos(radians), y: -Math.sin(radians)}};
+}
+
+function lineIntersection(a: Axis, b: Axis): Point | undefined {
+	const perpendicular = normal(b.direction);
+	const approach = dot(a.direction, perpendicular);
+	if (Math.abs(approach) < epsilon) return undefined;
+	const offset = dot(subtract(b.point, a.point), perpendicular);
+	return add(a.point, scale(a.direction, offset / approach));
 }
 
 function lineTargets(pointer: Point, line: Axis, bounds: CanvasBounds, constraint?: Axis): Point[] {
-	const perpendicular = normal(line.direction);
-	const offset = constraint ? dot(subtract(line.point, constraint.point), perpendicular) : 0;
-	const approach = constraint ? dot(constraint.direction, perpendicular) : 0;
-	if (constraint && Math.abs(approach) >= epsilon) {
-		return [add(constraint.point, scale(constraint.direction, offset / approach))];
-	}
-	return Math.abs(offset) < epsilon ? [project(pointer, line), ...edges(line, bounds)] : [];
+	const crossing = constraint && lineIntersection(constraint, line);
+	if (crossing) return [crossing];
+	return !constraint || onAxis(constraint.point, line) ? [project(pointer, line), ...edges(line, bounds)] : [];
 }
 
 function circleTargets(pointer: Point, origin: Point, radius: number, bounds: CanvasBounds, constraint?: Axis): Point[] {
@@ -133,43 +139,64 @@ function onAxis(point: Point, axis?: Axis): boolean {
 	return !axis || same(point, project(point, axis));
 }
 
-export function polarDragTargets(snap: Snap, original: Point, bounds: CanvasBounds, axis?: Axis): Required<SnapResult>[] {
-	const line = angleGuide(snap);
-	const origin = line.point;
-	const foot = project(original, line);
-	const perpendicular = subtract(original, foot);
-	const targets = [{point: foot, reason: same(original, foot) ? normal(line.direction) : unit(perpendicular)}];
-	if (!same(original, origin)) {
-		const radial = unit(subtract(original, origin));
-		targets.push({point: add(origin, scale(radial, snap.radius)), reason: scale(radial, -1)},
-			{point: subtract(origin, scale(radial, snap.radius)), reason: radial});
-	}
-	return targets.filter(({point}) => inside(point, bounds) && onAxis(point, axis));
+export function guideDragTargets(snap: Snap, original: Point, bounds: CanvasBounds, axis?: Axis): Required<SnapResult>[] {
+	return snap.guides.flatMap(guide => {
+		if (guide.kind === "line") {
+			const line = angleGuide(guide);
+			const foot = project(original, line);
+			const reason = same(original, foot) ? normal(line.direction) : unit(subtract(original, foot));
+			return [{point: foot, reason}];
+		}
+		const center = guide.origin ?? middle;
+		const radial = same(original, center) ? axis?.direction ?? {x: 1, y: 0} : unit(subtract(original, center));
+		const outward = scale(radial, guide.radius);
+		return guide.radius === 0 ? [{point: center, reason: radial}]
+			: [{point: add(center, outward), reason: scale(radial, -1)}, {point: subtract(center, outward), reason: radial}];
+	}).filter(({point}) => inside(point, bounds) && onAxis(point, axis));
 }
 
-function snapPolar(pointer: Point, snap: Snap, bounds: CanvasBounds, options: SnapOptions): SnapResult {
+function guideIntersections(a: SnapGuide, b: SnapGuide): Point[] {
+	const originA = a.origin ?? middle;
+	const originB = b.origin ?? middle;
+	if (a.kind === "line" && b.kind === "line") {
+		const crossing = lineIntersection(angleGuide(a), angleGuide(b));
+		return crossing ? [crossing] : [];
+	}
+	if (a.kind === "line") return circleCrossings(angleGuide(a), originB, b.radius);
+	if (b.kind === "line") return circleCrossings(angleGuide(b), originA, a.radius);
+	const delta = subtract(originB, originA);
+	const separation = length(delta);
+	if (separation < epsilon) return [];
+	const radial = scale(delta, 1 / separation);
+	const offset = (a.radius ** 2 - b.radius ** 2 + separation ** 2) / (2 * separation);
+	const chord = {point: add(originA, scale(radial, offset)), direction: normal(radial)};
+	return circleCrossings(chord, originA, a.radius);
+}
+
+function snapToGuides(pointer: Point, snap: Snap, bounds: CanvasBounds, options: SnapOptions): SnapResult {
 	const {axis, original, range = 0} = options;
-	const line = angleGuide(snap);
-	const origin = line.point;
-	const center = inside(origin, bounds) && onAxis(origin, axis) && distance(pointer, origin) <= range ? origin : undefined;
-	const nearLine = distance(pointer, project(pointer, line)) <= range;
-	const nearCircle = Math.abs(distance(pointer, origin) - snap.radius) <= range;
-	const joint = nearLine && nearCircle
-		? nearestPoint(pointer, circleCrossings(line, origin, snap.radius).filter(point => onAxis(point, axis)), bounds) : undefined;
-	const intersection = joint && (!center || distance(pointer, joint) <= distance(pointer, center)) ? joint : undefined;
+	const inRange = (point: Point) => onAxis(point, axis) && distance(pointer, point) <= range;
+	const origin = nearestPoint(pointer,
+		snap.guides.map(guide => guide.origin ?? middle).filter(inRange), bounds);
+	const nearby = snap.guides.filter(guide => {
+		const guideDistance = guide.kind === "line" ? distance(pointer, project(pointer, angleGuide(guide)))
+			: Math.abs(distance(pointer, guide.origin ?? middle) - guide.radius);
+		return guideDistance <= range;
+	});
+	const joint = nearby.length === 2 ? nearestPoint(pointer, guideIntersections(...snap.guides)
+		.filter(point => onAxis(point, axis)), bounds) : undefined;
+	const intersection = joint && (!origin || distance(pointer, joint) <= distance(pointer, origin)) ? joint : undefined;
 
 	if (original) {
-		const nearest = polarDragTargets(snap, original, bounds, axis).filter(target => (!intersection || same(target.point, intersection))
+		const nearest = guideDragTargets(snap, original, bounds, axis).filter(target => (!intersection || same(target.point, intersection))
 			&& distance(pointer, target.point) <= range).sort((a, b) => distance(pointer, a.point) - distance(pointer, b.point))[0];
-		if (nearest && (intersection || !center || distance(pointer, nearest.point) <= distance(pointer, center))) return nearest;
+		if (nearest && (intersection || !origin || distance(pointer, nearest.point) <= distance(pointer, origin))) return nearest;
 	}
-	const target = intersection ?? center;
+	const target = intersection ?? origin;
 	if (target) return {point: target};
 
-	const candidates = [
-		...(nearLine ? lineTargets(pointer, line, bounds, axis) : []),
-		...(nearCircle ? circleTargets(pointer, origin, snap.radius, bounds, axis) : []),
-	].filter(point => onAxis(point, axis) && distance(pointer, point) <= range);
+	const candidates = nearby.flatMap(guide => guide.kind === "line" ? lineTargets(pointer, angleGuide(guide), bounds, axis)
+		: circleTargets(pointer, guide.origin ?? middle, guide.radius, bounds, axis)).filter(inRange);
 	return {point: nearestPoint(pointer, candidates, bounds) ?? pointer};
 }
 
@@ -185,7 +212,16 @@ export function snapPoint(pointer: Point, snap: Snap, bounds: CanvasBounds, opti
 	}
 	const point = axis ? nearestPoint(pointer, [project(pointer, axis), ...edges(axis, bounds)], bounds) : clamp(pointer, bounds);
 	if (!point) return undefined;
-	return snap.mode === "polar" ? snapPolar(point, snap, bounds, options) : {point};
+	return snap.mode === "guides" ? snapToGuides(point, snap, bounds, options) : {point};
+}
+
+export function snapArcCenter(pointer: Point, snap: Snap, bounds: CanvasBounds, axis: Axis, options: SnapOptions) {
+	const midpoint = axis.point;
+	if (snap.mode !== "off" && inside(midpoint, bounds) && distance(project(pointer, axis), midpoint) <= (options.range ?? 0)) {
+		return {point: midpoint};
+	}
+	return snapPoint(pointer, snap, bounds, {...options, axis})
+		?? snapPoint(pointer, {...snap, mode: "off"}, bounds, {axis});
 }
 
 export function fixedCoordinate(axis: Axis): "x" | "y" | undefined {
@@ -208,49 +244,110 @@ export function joins(stroke: Ends, point: Point): boolean {
 	return same(stroke.a, point) || same(stroke.b, point);
 }
 
-export function tangentCenter(arc: Ends, end: End, line: StraightStroke): Point | undefined {
-	const direction = unit(normal(subtract(line.b, line.a)));
+function tangentCenter(arc: Ends, end: End, tangent: Axis): Point | undefined {
+	const direction = normal(tangent.direction);
 	const chord = subtract(arc[opposite(end)], arc[end]);
 	const projection = dot(chord, direction);
 	if (Math.abs(projection) < epsilon) return undefined;
 	return add(arc[end], scale(direction, dot(chord, chord) / (2 * projection)));
 }
 
-export function tangentAxis(endpoint: Point, line: StraightStroke): Axis {
-	const other = same(line.a, endpoint) ? line.b : line.a;
-	return {point: endpoint, direction: unit(subtract(endpoint, other))};
-}
-
-export function bezierTangentLine(shape: Extract<Shape, {kind: "bezier"}>, end: End, lines: readonly StraightStroke[]) {
-	return lines.find(line => line.id === shape.tangents?.[end] && joins(line, shape[end]));
-}
-
-export function arcTangentLine(shape: Extract<Shape, {kind: "arc"}>, lines: readonly StraightStroke[]) {
-	const match = shape.tangent;
-	return match && lines.find(line => line.id === match.line && joins(line, shape[match.end]));
-}
-
-function tangentHandle(endpoint: Point, handle: Point, line: StraightStroke): Point {
-	const {direction} = tangentAxis(endpoint, line);
+function tangentHandle(endpoint: Point, handle: Point, direction: Point): Point {
 	const delta = subtract(handle, endpoint);
 	const signedLength = dot(direction, delta) < -epsilon ? -length(delta) : length(delta);
 	return add(endpoint, scale(direction, signedLength));
 }
 
-export function resolveShape(shape: Shape, lines: readonly StraightStroke[]): Shape {
-	if (shape.kind === "bezier") {
-		const start = bezierTangentLine(shape, "a", lines);
-		const end = bezierTangentLine(shape, "b", lines);
-		return {...shape,
-			c1: start ? tangentHandle(shape.a, shape.c1, start) : shape.c1,
-			c2: end ? tangentHandle(shape.b, shape.c2, end) : shape.c2};
+export const tangentErrors = {
+	cycle: "This match would create a tangent loop.",
+	parallel: "An arc's chord cannot be parallel to its matched tangent.",
+} as const;
+type TangentIssue = keyof typeof tangentErrors;
+type ResolvedMatch = {axis: Axis; center?: Point};
+
+export function tangentReference(stroke: Stroke, end: End): number | undefined {
+	if (stroke.kind === "bezier") return stroke.tangents?.[end];
+	if (stroke.kind === "arc" && stroke.tangent?.end === end) return stroke.tangent.stroke;
+}
+
+export function withTangent(stroke: CurveStroke, end: End, reference?: number): CurveStroke {
+	if (stroke.kind === "bezier") return {...stroke, tangents: {...stroke.tangents, [end]: reference}};
+	return {...stroke, tangent: reference === undefined ? undefined : {end, stroke: reference}};
+}
+
+function endpointDirection(stroke: Exclude<Stroke, {kind: "point"}>, end: End, match?: ResolvedMatch): Point {
+	if (stroke.kind === "arc") return normal(subtract(stroke[end], match?.center ?? stroke.center));
+	if (stroke.kind === "bezier") {
+		if (match) return match.axis.direction;
+		// When the first control coincides with the endpoint, the next distinct control sets the direction.
+		const controls = [stroke[handleKeys[end]], stroke[handleKeys[opposite(end)]], stroke[opposite(end)]];
+		return subtract(controls.find(point => !same(point, stroke[end]))!, stroke[end]);
 	}
-	if (shape.kind === "arc" && shape.tangent) {
-		const line = arcTangentLine(shape, lines);
-		const center = line && tangentCenter(shape, shape.tangent.end, line);
-		if (center) return {...shape, center};
+	return subtract(stroke[end], stroke[opposite(end)]);
+}
+
+export function tangentResolver(strokes: readonly Stroke[]) {
+	const byId = new Map(strokes.map(stroke => [stroke.id, stroke]));
+	const cache = new Map<string, ResolvedMatch | TangentIssue>();
+	const resolving = new Set<string>();
+
+	function match(stroke: Stroke, end: End): ResolvedMatch | TangentIssue | undefined {
+		// Both tangents of an arc depend on the same center. The two Bézier handles are independent.
+		const matchedEnd = stroke.kind === "arc" && stroke.tangent ? stroke.tangent.end : end;
+		const id = tangentReference(stroke, matchedEnd);
+		if (id === undefined) return undefined;
+		const target = byId.get(id);
+		if (!target || target.kind === "point") return undefined;
+		const targetEnd = ends.find(candidate => same(target[candidate], stroke[matchedEnd]));
+		if (!targetEnd) return undefined;
+
+		const key = `${stroke.id}:${matchedEnd}`;
+		const cached = cache.get(key);
+		if (cached) return cached;
+		if (resolving.has(key)) return "cycle";
+		resolving.add(key);
+		const targetMatch = match(target, targetEnd);
+		let result: ResolvedMatch | TangentIssue;
+		if (typeof targetMatch === "string") result = targetMatch;
+		else {
+			const axis = {point: stroke[matchedEnd], direction: unit(endpointDirection(target, targetEnd, targetMatch))};
+			const center = stroke.kind === "arc" ? tangentCenter(stroke, matchedEnd, axis) : undefined;
+			result = stroke.kind === "arc" && !center ? "parallel" : {axis, center};
+		}
+		resolving.delete(key);
+		cache.set(key, result);
+		return result;
 	}
-	return shape;
+
+	function constraint(stroke: Stroke, end: End): ResolvedMatch | undefined {
+		const result = match(stroke, end);
+		return typeof result === "string" ? undefined : result;
+	}
+
+	function shape(stroke: Stroke): Stroke {
+		if (stroke.kind === "bezier") {
+			const start = constraint(stroke, "a");
+			const end = constraint(stroke, "b");
+			return {...stroke,
+				c1: start ? tangentHandle(stroke.a, stroke.c1, start.axis.direction) : stroke.c1,
+				c2: end ? tangentHandle(stroke.b, stroke.c2, end.axis.direction) : stroke.c2};
+		}
+		if (stroke.kind === "arc") {
+			const center = constraint(stroke, "a")?.center;
+			if (center) return {...stroke, center};
+		}
+		return stroke;
+	}
+
+	function issue(): TangentIssue | undefined {
+		for (const stroke of strokes) {
+			for (const end of ends) {
+				const result = match(stroke, end);
+				if (typeof result === "string") return result;
+			}
+		}
+	}
+	return {shape, constraint, issue};
 }
 
 export function moveEndpoint(strokes: readonly Stroke[], from: Point, to: Point): {strokes: Stroke[]} | {error: string} {
@@ -282,15 +379,8 @@ export function moveEndpoint(strokes: readonly Stroke[], from: Point, to: Point)
 		return {...stroke, a, b};
 	});
 
-	for (const stroke of moved) {
-		if (stroke.kind !== "arc" || !stroke.tangent) continue;
-		const {end, line: id} = stroke.tangent;
-		const line = moved.find(item => item.id === id);
-		if (line?.kind === "line" && joins(line, stroke[end]) && !tangentCenter(stroke, end, line)) {
-			return {error: "This position makes an arc's chord parallel to its tangent."};
-		}
-	}
-	return {strokes: moved};
+	const issue = tangentResolver(moved).issue();
+	return issue ? {error: tangentErrors[issue]} : {strokes: moved};
 }
 
 export function number(value: number): string {
@@ -328,9 +418,11 @@ export type TextSize = keyof typeof pointScale;
 export function canvasLayout(fit: FontFit, widthMultiplier: number, pointPadding?: TextSize) {
 	const width = canvasHeight * widthMultiplier;
 	const left = middle.x - width / 2;
-	const advance = fit.advance * widthMultiplier;
-	const scaleToFont = Math.min((advance - 2 * fit.sideBearing - fit.stroke) / width,
+	const scaleToFont = Math.min((fit.advance - 2 * fit.sideBearing - fit.stroke) / canvasHeight,
 		(fit.bottom - fit.top - fit.stroke) / canvasHeight);
+	// Reuse the full-width symbol's horizontal padding and round the advance to whole font units.
+	const horizontalPadding = fit.advance - canvasHeight * scaleToFont;
+	const advance = Math.round(width * scaleToFont + horizontalPadding);
 	const strokeWidth = fit.stroke / scaleToFont;
 	const pointWidth = strokeWidth * pointScale[pointPadding ?? "large"];
 	const inkStroke = pointPadding ? pointWidth : strokeWidth;

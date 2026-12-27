@@ -1,10 +1,14 @@
 import {
-	add, angleGuide, arcTangentLine, bezierTangentLine, bisector, canvasHeight, canvasLayout, clamp, distance, fixedCoordinate,
-	gridCoordinates, gridLayout, inside, joins, middle, moveEndpoint, number, path, polarDragTargets, resolveShape, same, scale,
-	snapPoint, snapTangentHandle, subtract, svgMarkup, tangentAxis,
-	tangentCenter, type Axis, type End, type FontFit, type GridSpacing, type Kind, type Point, type Shape, type Snap, type SnapResult,
-	type StraightStroke, type Stroke, type TextSize,
+	add, angleGuide, bisector, canvasHeight, canvasLayout, clamp, distance, fixedCoordinate,
+	gridCoordinates, gridLayout, guideDragTargets, handleKeys, inside, joins, middle, moveEndpoint, number, path, project, same, scale,
+	snapArcCenter, snapPoint, snapTangentHandle, subtract, svgMarkup, tangentErrors, tangentReference, tangentResolver, withTangent,
+	type Axis, type End, type FontFit, type GridSpacing, type Kind, type Point, type Shape, type Snap, type SnapGuide, type SnapResult,
+	type Stroke, type TextSize,
 } from "./geometry.js";
+import {readArtwork} from "../fontmaker/artwork.js";
+import {addGlyphs, tokenFor} from "../fontmaker/project.js";
+import {downloadProject} from "../project-file.js";
+import {readSymmakerProject, type OriginReference, type ProjectGuide, type SymmakerProject} from "./project-file.js";
 
 function get<T extends Element>(id: string): T {
 	return document.querySelector<T>(`#${id}`)!;
@@ -23,13 +27,7 @@ const hint = get<HTMLParagraphElement>("drawing-hint");
 const coordinates = get<HTMLOutputElement>("coordinates");
 const snapSelect = get<HTMLSelectElement>("snap");
 const gridOptions = get<HTMLFieldSetElement>("grid-options");
-const originSelect = get<HTMLSelectElement>("origin");
-const radiusInput = get<HTMLInputElement>("snap-radius");
-const angleInput = get<HTMLInputElement>("snap-angle");
-const pickButtons = {
-	origin: get<HTMLButtonElement>("pick-origin"), radius: get<HTMLButtonElement>("pick-radius"),
-	toward: get<HTMLButtonElement>("pick-toward"), perpendicular: get<HTMLButtonElement>("pick-perpendicular"),
-};
+const guideOptions = get<HTMLDivElement>("guide-options");
 const strokeSelect = get<HTMLSelectElement>("stroke-select");
 const arcSweep = get<HTMLSelectElement>("arc-sweep");
 const tangents = get<HTMLDivElement>("tangents");
@@ -38,6 +36,7 @@ const undo = get<HTMLButtonElement>("undo");
 const redo = get<HTMLButtonElement>("redo");
 const download = get<HTMLButtonElement>("download");
 const copy = get<HTMLButtonElement>("copy");
+const sendToFontMaker = get<HTMLButtonElement>("send-to-fontmaker");
 const exportSize = get<HTMLSelectElement>("export-size");
 const source = get<HTMLTextAreaElement>("source");
 const exportStatus = get<HTMLParagraphElement>("export-status");
@@ -50,6 +49,10 @@ const specimen = get<HTMLDivElement>("specimen");
 const previews = {large: get<HTMLSpanElement>("preview-large"), small: get<HTMLSpanElement>("preview-small")};
 const exportsBySize: Record<TextSize, string> = {large: "", small: ""};
 const toolButtons = document.querySelectorAll<HTMLButtonElement>("[data-tool]");
+const openProjectButton = get<HTMLButtonElement>("open-project");
+const saveProjectButton = get<HTMLButtonElement>("save-project");
+const projectFile = get<HTMLInputElement>("project-file");
+const projectStatus = get<HTMLParagraphElement>("project-status");
 
 const names: Record<Kind, string> = {point: "Point", line: "Line", bezier: "Bézier", arc: "Arc"};
 const placeHints: Record<Kind, string[]> = {
@@ -60,30 +63,98 @@ const placeHints: Record<Kind, string[]> = {
 };
 const snap: Snap = {
 	mode: "grid", spacing: gridOptions.querySelector<HTMLInputElement>("input:checked")!.value as GridSpacing,
-	radius: Number(radiusInput.value), angle: Number(angleInput.value),
+	guides: [{kind: "line", angle: 0, radius: 25}, {kind: "circle", angle: 0, radius: 25}],
 };
 // Metrics in thousandths of an em from representative Pretendard GOV Regular Hangul syllables.
 const fontFit: FontFit = {advance: 864, sideBearing: 27, top: 104, bottom: 970, stroke: 76, descent: 110};
 const maxCanvasWidth = canvasLayout(fontFit, 2).width;
-radiusInput.max = String(Math.ceil(Math.hypot(maxCanvasWidth, canvasHeight)));
 const history: Stroke[][] = [];
 const future: Stroke[][] = [];
 const coarsePointer = window.matchMedia("(pointer: coarse)");
 const ends = ["a", "b"] as const;
-const handleKeys = {a: "c1", b: "c2"} as const;
 
 type DragTarget = {
 	original: Point;
 	stroke: number;
 } & ({kind: "endpoint"} | {kind: "handle"; end: End; axis?: Axis} | {kind: "center"; axis: Axis});
 
+type DragPreview = SnapResult & {strokes: Stroke[]};
 type PointDrag = DragTarget & {
 	pointerId: number;
 	press: Point;
 	offset: Point;
 	active: boolean;
-	preview?: SnapResult & {strokes: Stroke[]};
+	preview?: DragPreview;
 };
+
+const guideIndexes = [0, 1] as const;
+type GuideIndex = typeof guideIndexes[number];
+type OriginKey = "grid" | GuideIndex;
+type OriginChoice = OriginKey | "both";
+type Picker = {kind: "origin"; key: OriginChoice} | {kind: "radius" | "toward" | "perpendicular"; index: GuideIndex};
+type OriginCandidate = OriginReference & {point: Point};
+const originKeys = ["grid", ...guideIndexes] as const;
+const snapAnchors: Partial<Record<OriginKey, OriginCandidate>> = {};
+const guideControls = guideIndexes.map(index => {
+	const id = `guide-${index + 1}`;
+	const guide = snap.guides[index];
+	const group = document.createElement("fieldset");
+	group.className = `field guide-settings ${id}`;
+	group.innerHTML = `
+		<legend>Guide ${index + 1}</legend>
+		<div class="field">
+			<label for="${id}-type">Type</label>
+			<select id="${id}-type"><option value="line">Line</option><option value="circle">Circle</option></select>
+		</div>
+		<div class="field">
+			<label for="${id}-origin">Origin</label>
+			<div class="joined">
+				<select id="${id}-origin"><option value="center">Image center</option></select>
+				<button id="${id}-pick-origin" type="button" aria-label="Pick origin for guide ${index + 1}" aria-pressed="false" disabled>Pick point</button>
+			</div>
+		</div>
+		<div id="${id}-radius-fields" class="field">
+			<label for="${id}-radius">Radius</label>
+			<div class="number-field">
+				<input id="${id}-radius" type="number" min="0" step="any" value="${guide.radius}" aria-describedby="${id}-radius-units">
+				<span id="${id}-radius-units">% of canvas height</span>
+			</div>
+			<button id="${id}-pick-radius" class="radius-pick" type="button" aria-pressed="false">Pick radius point</button>
+		</div>
+		<div id="${id}-angle-fields" class="field">
+			<label for="${id}-angle">Angle</label>
+			<div class="number-field">
+				<input id="${id}-angle" type="number" min="0" max="180" step="any" value="${guide.angle}" aria-describedby="${id}-angle-units">
+				<span id="${id}-angle-units">° counterclockwise from +x</span>
+			</div>
+			<div class="angle-actions">
+				<button id="${id}-pick-toward" type="button" aria-pressed="false">Toward point</button>
+				<button id="${id}-pick-perpendicular" type="button" aria-pressed="false">Perpendicular</button>
+			</div>
+		</div>`;
+	guideOptions.append(group);
+	return {
+		index, guide, type: get<HTMLSelectElement>(`${id}-type`),
+		origin: get<HTMLSelectElement>(`${id}-origin`), originButton: get<HTMLButtonElement>(`${id}-pick-origin`),
+		radius: get<HTMLInputElement>(`${id}-radius`), angle: get<HTMLInputElement>(`${id}-angle`),
+		radiusFields: get<HTMLDivElement>(`${id}-radius-fields`), angleFields: get<HTMLDivElement>(`${id}-angle-fields`),
+		radiusButton: get<HTMLButtonElement>(`${id}-pick-radius`), towardButton: get<HTMLButtonElement>(`${id}-pick-toward`),
+		perpendicularButton: get<HTMLButtonElement>(`${id}-pick-perpendicular`),
+	};
+});
+const originControls: {key: OriginChoice; select: HTMLSelectElement; button: HTMLButtonElement}[] = [
+	{key: "grid", select: get("origin"), button: get("pick-origin")},
+	{key: "both", select: get("shared-origin"), button: get("pick-shared-origin")},
+	...guideControls.map(control => ({key: control.index, select: control.origin, button: control.originButton})),
+];
+const pickControls: {pick: Picker; button: HTMLButtonElement}[] = [
+	...originControls.map(({key, button}) => ({pick: {kind: "origin" as const, key}, button})),
+	...guideControls.flatMap(({index, radiusButton, towardButton, perpendicularButton}) => [
+		{pick: {kind: "radius" as const, index}, button: radiusButton},
+		{pick: {kind: "toward" as const, index}, button: towardButton},
+		{pick: {kind: "perpendicular" as const, index}, button: perpendicularButton},
+	]),
+];
 
 let strokes: Stroke[] = [];
 let draft: Point[] = [];
@@ -91,20 +162,16 @@ let tool: Kind | "select" = "line";
 let selected: number | undefined;
 let nextId = 1;
 let clockwise = false;
-let picking: keyof typeof pickButtons | undefined;
+let picking: Picker | undefined;
 let pointer: Point | undefined;
 let connectEndpoint = true;
 let keyboardPoint = middle;
 let drawingError = "";
 let widthMultiplier = Number(widthSelect.value);
 let canvas = canvasLayout(fontFit, widthMultiplier);
-let snapAnchor: {stroke: number; end: End} | undefined;
 let pointDrag: PointDrag | undefined;
 let suppressBoardClick = false;
-
-function lines(items = strokes): StraightStroke[] {
-	return items.filter((stroke): stroke is StraightStroke => stroke.kind === "line");
-}
+let sendingToFontMaker = false;
 
 function selectedStroke(): Stroke | undefined {
 	return strokes.find(stroke => stroke.id === selected);
@@ -118,18 +185,44 @@ function displayedSelection(): number | undefined {
 	return pointDrag?.active ? pointDrag.stroke : selected;
 }
 
-function endpoints(items = strokes): Point[] {
-	const points: Point[] = [];
+function endpointOrigins(items: Stroke[]): OriginCandidate[] {
+	const points: OriginCandidate[] = [];
 	for (const stroke of items) {
-		for (const point of [stroke.a, stroke.b]) {
-			if (!points.some(other => same(point, other))) points.push(point);
+		for (const part of ends) {
+			const point = stroke[part];
+			if (!points.some(other => same(point, other.point))) points.push({stroke: stroke.id, part, point});
 		}
 	}
 	return points;
 }
 
+function endpoints(items = strokes): Point[] {
+	return endpointOrigins(items).map(origin => origin.point);
+}
+
+function originCandidates(): OriginCandidate[] {
+	const candidates = endpointOrigins(strokes);
+	const tangency = tangentResolver(strokes);
+	for (const stroke of strokes) {
+		if (stroke.kind !== "arc") continue;
+		const resolved = tangency.shape(stroke);
+		if (resolved.kind === "arc") candidates.push({stroke: stroke.id, part: "center", point: resolved.center});
+	}
+	return candidates;
+}
+
 function pointHitRadius(): number {
 	return (coarsePointer.matches ? 15 : 10) / board.getScreenCTM()!.a;
+}
+
+function pickSnapOrigin(at: Point): OriginCandidate | undefined {
+	const range = pointHitRadius();
+	return originCandidates().reduce<OriginCandidate | undefined>((nearest, candidate) => {
+		const {point, part} = candidate;
+		if (!inside(point, canvas) || distance(at, point) > range) return nearest;
+		return !nearest || distance(at, point) < distance(at, nearest.point)
+			|| (part === "center" && nearest.part !== "center" && same(point, nearest.point)) ? candidate : nearest;
+	}, undefined);
 }
 
 function pickEndpoint(at: Point, range = pointHitRadius(), exclude?: Point): Point | undefined {
@@ -144,15 +237,12 @@ function strokeAtEndpoint(point: Point): Stroke | undefined {
 	return active && joins(active, point) ? active : strokes.find(stroke => joins(stroke, point));
 }
 
-function curveControls(stroke: Stroke, shape: Shape, straights: StraightStroke[]): Exclude<DragTarget, {kind: "endpoint"}>[] {
+function curveControls(stroke: Stroke, shape: Shape, tangency: ReturnType<typeof tangentResolver>): Exclude<DragTarget, {kind: "endpoint"}>[] {
 	if (stroke.kind === "bezier" && shape.kind === "bezier") {
-		return ends.map(end => {
-			const line = bezierTangentLine(stroke, end, straights);
-			return {kind: "handle", original: shape[handleKeys[end]], stroke: stroke.id, end,
-				axis: line && tangentAxis(stroke[end], line)};
-		});
+		return ends.map(end => ({kind: "handle", original: shape[handleKeys[end]], stroke: stroke.id, end,
+			axis: tangency.constraint(stroke, end)?.axis}));
 	}
-	if (stroke.kind === "arc" && !arcTangentLine(stroke, straights)) {
+	if (stroke.kind === "arc" && !tangency.constraint(stroke, "a")) {
 		return [{kind: "center", original: stroke.center, stroke: stroke.id, axis: bisector(stroke.a, stroke.b)}];
 	}
 	return [];
@@ -164,9 +254,9 @@ function pickDragTarget(at: Point): DragTarget | undefined {
 	let target: DragTarget | undefined = endpoint && connected
 		? {kind: "endpoint", original: endpoint, stroke: connected.id} : undefined;
 	const active = selectedStroke();
-	if (active) {
-		const straights = lines();
-		for (const control of curveControls(active, resolveShape(active, straights), straights)) {
+	if (active && !draft.length) {
+		const tangency = tangentResolver(strokes);
+		for (const control of curveControls(active, tangency.shape(active), tangency)) {
 			const point = control.original;
 			if (!inside(point, canvas) || distance(at, point) > pointHitRadius()
 				|| (target && !same(point, target.original) && distance(at, point) >= distance(at, target.original))) continue;
@@ -178,14 +268,16 @@ function pickDragTarget(at: Point): DragTarget | undefined {
 
 function aim(at: Point): Point | undefined {
 	if (picking) {
-		const endpoint = pickEndpoint(at);
-		return picking === "origin" ? endpoint : endpoint ?? clamp(at, canvas);
+		return picking.kind === "origin" ? pickSnapOrigin(at)?.point : pickEndpoint(at) ?? clamp(at, canvas);
 	}
 	if (tool === "select") return undefined;
 	const markerHit = snap.mode === "grid" ? undefined : 1.3;
 	const existing = draft.length < 2 && connectEndpoint ? pickEndpoint(at, markerHit) : undefined;
-	const axis = tool === "arc" && draft.length === 2 ? bisector(draft[0], draft[1]) : undefined;
-	return existing ?? snapPoint(at, snap, canvas, {axis, range: pointHitRadius()})?.point;
+	const options = {range: pointHitRadius()};
+	if (tool === "arc" && draft.length === 2) {
+		return snapArcCenter(at, snap, canvas, bisector(draft[0], draft[1]), options)?.point;
+	}
+	return existing ?? snapPoint(at, snap, canvas, options)?.point;
 }
 
 function makeShape(kind: Kind, points: Point[]): Shape | undefined {
@@ -272,16 +364,29 @@ function renderGrid(): void {
 			(x, css) => segment({x, y: 0}, {x, y: canvasHeight}, css))
 			+ gridLines(gridOrigin.y, 0, canvasHeight, index => blockClass(index, 4),
 				(y, css) => segment({x: left, y}, {x: right, y}, css));
-	} else if (mode === "polar") {
-		guides = circle(origin, snap.radius, "snap-guide radius-guide")
-			+ axisGuide(angleGuide(snap), "snap-guide angle-guide");
+	} else if (mode === "guides") {
+		gridGuides.innerHTML = snap.guides.map((guide, index) => {
+			const center = guide.origin ?? middle;
+			const color = `guide-${index + 1}`;
+			const guideMarkup = guide.kind === "line" ? axisGuide(angleGuide(guide), `snap-guide ${color}`)
+				: circle(center, guide.radius, `snap-guide ${color}`);
+			return guideMarkup + (!index || !same(center, snap.guides[0].origin ?? middle)
+				? circle(center, 0.75, `origin-mark ${color}`) : "");
+		}).join("");
+		return;
 	}
 	gridGuides.innerHTML = mode === "off" ? "" : guides + (showOrigin ? circle(origin, 0.66, "origin-mark") : "");
 }
 
 function axisGuide(axis: Axis, css: string): string {
 	const reach = canvas.width + canvasHeight;
-	return segment(add(axis.point, scale(axis.direction, -reach)), add(axis.point, scale(axis.direction, reach)), css);
+	const center = project(middle, axis);
+	return segment(add(center, scale(axis.direction, -reach)), add(center, scale(axis.direction, reach)), css);
+}
+
+function arcCenterGuide(axis: Axis): string {
+	const midpoint = snap.mode === "off" ? "" : circle(axis.point, 0.95, "semicircle-mark");
+	return axisGuide(axis, "bisector-guide") + midpoint;
 }
 
 function shapeGuides(shape: Shape, showMarkers = true): string {
@@ -303,8 +408,8 @@ function drawDragGuides(): void {
 		return;
 	}
 	const axis = drag.kind === "endpoint" ? undefined : drag.axis;
-	const allowSnap = snap.mode === "polar" && (drag.kind !== "handle" || !axis || fixedCoordinate(axis));
-	const targets = allowSnap ? polarDragTargets(snap, drag.original, canvas, axis) : [];
+	const allowSnap = snap.mode === "guides" && (drag.kind !== "handle" || !axis || fixedCoordinate(axis));
+	const targets = allowSnap ? guideDragTargets(snap, drag.original, canvas, axis) : [];
 	const lines = targets.map(({point, reason}, index) => {
 		const half = scale(reason, canvas.strokeWidth * 1.5);
 		const a = subtract(point, half);
@@ -325,11 +430,12 @@ function drawDraft(): void {
 	const draftPoint = picking ? undefined : point;
 	const [a, b, handle] = draft;
 	const visible = displayedStrokes();
-	const straights = lines(visible);
+	const tangency = tangentResolver(visible);
 	const active = visible.find(stroke => stroke.id === displayedSelection());
-	const resolved = active && resolveShape(active, straights);
-	const hitRadius = tool === "select" && !picking && visible.length ? pointHitRadius() : 0;
-	const controls = hitRadius && active && resolved ? curveControls(active, resolved, straights) : [];
+	const resolved = active && tangency.shape(active);
+	const hitRadius = !picking && visible.length ? pointHitRadius() : 0;
+	const pickingOrigin = picking?.kind === "origin";
+	const controls = hitRadius && !draft.length && active && resolved ? curveControls(active, resolved, tangency) : [];
 	const draftPoints = draftPoint ? [...draft, draftPoint] : draft;
 	const shape = tool !== "select" && makeShape(tool, draftPoints);
 
@@ -346,20 +452,25 @@ function drawDraft(): void {
 			? segment(a, control, "construction") + circle(control, 1.02, "handle") : "");
 	}
 	if (a && b && tool === "arc") {
-		guides.insertAdjacentHTML("beforeend", axisGuide(bisector(a, b), "bisector-guide"));
+		guides.insertAdjacentHTML("beforeend", arcCenterGuide(bisector(a, b)));
 	}
 
 	pointsLayer.innerHTML = endpoints(visible).filter(endpoint => inside(endpoint, canvas)).map(endpoint => {
-		const showMarker = hitRadius || visible.some(stroke => stroke.kind !== "point" && joins(stroke, endpoint));
+		const showMarker = (tool === "select" && !picking) || pickingOrigin
+			|| visible.some(stroke => stroke.kind !== "point" && joins(stroke, endpoint));
 		return (hitRadius ? circle(endpoint, hitRadius, "point-hit") : "")
 			+ (showMarker ? circle(endpoint, 1.12, active && joins(active, endpoint) ? "endpoint highlight" : "endpoint") : "");
 	}).join("")
 		+ draft.slice(0, 2).filter(endpoint => inside(endpoint, canvas))
 			.map(endpoint => circle(endpoint, 1.18, "endpoint highlight")).join("");
+	if (pickingOrigin) {
+		const centers = originCandidates().filter(candidate => candidate.part === "center" && inside(candidate.point, canvas));
+		pointsLayer.insertAdjacentHTML("beforeend", centers.map(({point}) => circle(point, 1.32, "origin-center-candidate")).join(""));
+	}
 	for (const control of controls) {
-		if (control.axis) {
-			guides.insertAdjacentHTML("beforeend", axisGuide(control.axis,
-				control.kind === "center" ? "bisector-guide" : "tangent-guide"));
+		if (control.axis && tool === "select") {
+			guides.insertAdjacentHTML("beforeend", control.kind === "center" ? arcCenterGuide(control.axis)
+				: axisGuide(control.axis, "tangent-guide"));
 		}
 		const {x, y} = control.original;
 		if (!inside(control.original, canvas)) continue;
@@ -367,36 +478,79 @@ function drawDraft(): void {
 			: `<rect class="handle" x="${number(x - 1.1)}" y="${number(y - 1.1)}" width="2.2" height="2.2"/>`;
 		pointsLayer.insertAdjacentHTML("beforeend", circle(control.original, hitRadius, "point-hit") + marker);
 	}
+	if (tool === "select" && active?.kind === "arc") {
+		const match = tangency.constraint(active, "a");
+		if (match) guides.insertAdjacentHTML("beforeend", axisGuide(match.axis, "tangent-guide"));
+	}
 	drawDragGuides();
 	cursor.innerHTML = point ? circle(point, 1.78, "aim") + circle(point, 0.48, "aim-center") : "";
 	coordinates.value = point ? `x ${(point.x - canvas.left).toFixed(1)}   y ${point.y.toFixed(1)}` : "x —   y —";
 }
 
-function setSnapOrigin(point?: Point): void {
-	const stroke = point && strokes.find(item => joins(item, point));
-	snapAnchor = point && stroke ? {stroke: stroke.id, end: same(stroke.a, point) ? "a" : "b"} : undefined;
-	snap.origin = snapAnchor && stroke ? stroke[snapAnchor.end] : undefined;
+function originValue(candidate: OriginReference): string {
+	return `${candidate.stroke}:${candidate.part}`;
+}
+
+function setSnapOrigin(key: OriginChoice, candidate?: OriginCandidate): void {
+	if (key === "both") {
+		for (const index of guideIndexes) setSnapOrigin(index, candidate);
+		return;
+	}
+	snapAnchors[key] = candidate;
+	if (key === "grid") snap.origin = candidate?.point;
+	else snap.guides[key].origin = candidate?.point;
+}
+
+function updateSnapAnchor(key: OriginKey, candidates: OriginCandidate[]): void {
+	const anchor = snapAnchors[key];
+	if (!anchor) return;
+	let updated = candidates.find(candidate => originValue(candidate) === originValue(anchor));
+	if (!updated && anchor.part !== "center") {
+		const stroke = strokes.find(stroke => stroke.id === anchor.stroke);
+		const point = stroke?.[anchor.part] ?? anchor.point;
+		updated = candidates.find(candidate => candidate.part !== "center" && same(candidate.point, point));
+	}
+	setSnapOrigin(key, updated);
 }
 
 function renderSnapControls(): void {
-	const points = endpoints();
-	if (snapAnchor) {
-		const anchor = strokes.find(stroke => stroke.id === snapAnchor?.stroke);
-		if (anchor) snap.origin = anchor[snapAnchor.end];
-		else setSnapOrigin(points.find(point => snap.origin && same(point, snap.origin)));
+	const candidates = originCandidates();
+	const options = candidates.map(candidate => {
+		const {point, part, stroke} = candidate;
+		const name = part === "center" ? `Arc ${stroke} center` : "Endpoint";
+		return {label: `${name} (${+(point.x - canvas.left).toFixed(2)}, ${+point.y.toFixed(2)})`, value: originValue(candidate)};
+	});
+	const canPick = candidates.some(candidate => inside(candidate.point, canvas));
+	for (const key of originKeys) updateSnapAnchor(key, candidates);
+	const originOption = (key: OriginKey) => snapAnchors[key] ? originValue(snapAnchors[key]) : "center";
+	for (const {key, select, button} of originControls) {
+		select.replaceChildren(new Option("Image center", "center"), ...options.map(option => new Option(option.label, option.value)));
+		if (key === "both" && originOption(0) !== originOption(1)) {
+			const separate = new Option("Separate origins", "separate");
+			separate.disabled = true;
+			select.prepend(separate);
+			select.value = "separate";
+		} else select.value = originOption(key === "both" ? 0 : key);
+		button.disabled = !canPick;
 	}
-	const anchorIndex = points.findIndex(point => snap.origin && same(point, snap.origin));
-	originSelect.replaceChildren(new Option("Image center", "center"), ...points.map((point, index) =>
-		new Option(`Endpoint (${+(point.x - canvas.left).toFixed(2)}, ${+point.y.toFixed(2)})`, String(index))));
-	originSelect.value = snapAnchor ? String(anchorIndex) : "center";
-	pickButtons.origin.disabled = !points.some(point => inside(point, canvas));
-	if (pickButtons.origin.disabled && picking === "origin") picking = undefined;
-	for (const [target, button] of Object.entries(pickButtons)) {
-		button.setAttribute("aria-pressed", String(picking === target));
+	if (!canPick && picking?.kind === "origin") picking = undefined;
+	for (const {pick, button} of pickControls) {
+		button.setAttribute("aria-pressed", String(picking === pick));
 	}
 	get("snap-options").toggleAttribute("hidden", snap.mode === "off");
+	get("grid-origin-options").toggleAttribute("hidden", snap.mode !== "grid");
 	gridOptions.hidden = snap.mode !== "grid";
-	get("polar-options").toggleAttribute("hidden", snap.mode !== "polar");
+	guideOptions.hidden = snap.mode !== "guides";
+	for (const control of guideControls) {
+		const {guide, type, radius, angleFields, radiusFields} = control;
+		type.value = guide.kind;
+		angleFields.hidden = guide.kind !== "line";
+		radiusFields.hidden = guide.kind !== "circle";
+		const center = guide.origin ?? middle;
+		const reachX = Math.max(maxCanvasWidth, Math.abs(center.x - canvas.left), Math.abs(center.x - canvas.right));
+		const reachY = Math.max(canvasHeight, Math.abs(center.y), Math.abs(center.y - canvasHeight));
+		radius.max = String(Math.ceil(Math.max(guide.radius, Math.hypot(reachX, reachY))));
+	}
 }
 
 function tangentSelect(label: string, end: End | "arc"): HTMLSelectElement {
@@ -427,43 +581,29 @@ function renderStrokeControls(): void {
 	tangents.hidden = !hasTangents;
 
 	if (!hasTangents) return;
-	const straights = lines();
-	let hasMatch = false;
-	let hasParallel = false;
-	if (stroke.kind === "arc") {
-		arcSweep.value = stroke.clockwise ? "clockwise" : "counterclockwise";
-		const select = tangentSelect("Tangent", "arc");
-		for (const end of ends) {
-			for (const line of straights.filter(line => joins(line, stroke[end]))) {
-				const label = `${end === "a" ? "Start" : "End"} · Line ${line.id}`;
-				const valid = Boolean(tangentCenter(stroke, end, line));
-				const match = stroke.tangent;
-				const option = new Option(valid ? label : `${label} (parallel chord)`, `${end}:${line.id}`, false,
-					valid && match?.end === end && match.line === line.id);
-				option.disabled = !valid;
-				select.add(option);
-				hasMatch ||= valid;
-				hasParallel ||= !valid;
-			}
+	const arcSelect = stroke.kind === "arc" ? tangentSelect("Tangent", "arc") : undefined;
+	if (stroke.kind === "arc") arcSweep.value = stroke.clockwise ? "clockwise" : "counterclockwise";
+	let hasCandidate = false;
+	for (const end of ends) {
+		const endpoint = end === "a" ? "Start" : "End";
+		const select = arcSelect ?? tangentSelect(`${endpoint} tangent`, end);
+		for (const target of strokes) {
+			if (target.id === stroke.id || target.kind === "point" || !joins(target, stroke[end])) continue;
+			const issue = tangentResolver(replaceStroke(withTangent(stroke, end, target.id))).issue();
+			const prefix = arcSelect ? `${endpoint} · ` : "";
+			const reason = issue === "cycle" ? " (tangent loop)" : issue === "parallel" ? " (parallel chord)" : "";
+			const option = new Option(`${prefix}${names[target.kind]} ${target.id}${reason}`,
+				arcSelect ? `${end}:${target.id}` : String(target.id), false, tangentReference(stroke, end) === target.id);
+			option.disabled = Boolean(issue);
+			select.add(option);
+			hasCandidate = true;
 		}
-		select.disabled = !hasMatch;
-	} else {
-		for (const end of ends) {
-			const select = tangentSelect(end === "a" ? "Start tangent" : "End tangent", end);
-			const matches = straights.filter(line => joins(line, stroke[end]));
-			for (const line of matches) {
-				select.add(new Option(`Line ${line.id}`, String(line.id), false, stroke.tangents?.[end] === line.id));
-			}
-			select.disabled = !matches.length;
-			hasMatch ||= Boolean(matches.length);
-		}
+		select.disabled = select.options.length === 1;
 	}
-	if (!hasMatch) {
+	if (!hasCandidate) {
 		const tip = document.createElement("p");
 		tip.className = "small";
-		tip.textContent = hasParallel
-			? "A straight line parallel to the chord cannot be tangent to this arc."
-			: "Connect a straight line to a curve endpoint to set its tangent.";
+		tip.textContent = "Connect a line, Bézier curve, or arc to an endpoint to match its tangent.";
 		tangents.append(tip);
 	}
 }
@@ -476,13 +616,14 @@ function renderExportSelection(): void {
 	get("copy-label").textContent = `Copy ${size} SVG`;
 	get("download-label").textContent = `Download ${size} SVG`;
 	copy.disabled = download.disabled = sourceDetails.hidden = !markup;
+	sendToFontMaker.disabled = !markup || sendingToFontMaker;
 }
 
 function renderArtwork(): void {
 	const visible = displayedStrokes();
-	const straights = lines(visible);
+	const tangency = tangentResolver(visible);
 	const active = displayedSelection();
-	const paths = visible.map(stroke => ({id: stroke.id, kind: stroke.kind, d: path(resolveShape(stroke, straights))}));
+	const paths = visible.map(stroke => ({id: stroke.id, kind: stroke.kind, d: path(tangency.shape(stroke))}));
 	artwork.innerHTML = paths.map(({id, kind, d}) => {
 		const pointClass = kind === "point" ? " point-ink" : "";
 		return `<path class="ink${id === active ? " selected" : ""}${pointClass}" d="${d}"/>`
@@ -524,10 +665,10 @@ function renderBoard(): void {
 	redo.disabled = !future.length || Boolean(draft.length);
 
 	const pickHints = {
-		origin: "Pick an existing endpoint.", radius: "Pick a point on the circle.",
+		radius: "Pick a point on the circle.",
 		toward: "Pick a point for the line to pass through.", perpendicular: "Pick a point to set the perpendicular direction.",
 	};
-	const message = drawingError || (picking ? pickHints[picking]
+	const message = drawingError || (picking ? (picking.kind === "origin" ? "Pick an endpoint or arc center." : pickHints[picking.kind])
 		: pointDrag?.active ? "Escape cancels the drag."
 		: tool === "select" ? "Select a stroke to drag its endpoints, Bézier handles, or free arc center."
 			: placeHints[tool][draft.length]);
@@ -547,6 +688,52 @@ function clearDraft(): void {
 	draft = [];
 	picking = undefined;
 	drawingError = "";
+}
+
+function currentProject(): SymmakerProject {
+	function origin(key: OriginKey): OriginReference | undefined {
+		const anchor = snapAnchors[key];
+		return anchor && {stroke: anchor.stroke, part: anchor.part};
+	}
+	function guide(index: GuideIndex): ProjectGuide {
+		const {kind, radius, angle} = snap.guides[index];
+		return {kind, radius, angle, origin: origin(index)};
+	}
+	return {width: widthMultiplier, exportSize: exportSize.value as TextSize, clockwise, selected, nextId, tool, strokes, draft,
+		snap: {mode: snap.mode, spacing: snap.spacing, origin: origin("grid"), guides: [guide(0), guide(1)]}};
+}
+
+function restoreProject(project: SymmakerProject): void {
+	finishPointDrag(false);
+	clearDraft();
+	history.length = future.length = 0;
+	strokes = project.strokes;
+	draft = project.draft;
+	nextId = project.nextId;
+	selected = project.selected;
+	clockwise = project.clockwise;
+	tool = project.tool;
+	widthSelect.value = String(project.width);
+	exportSize.value = project.exportSize;
+	exportStatus.hidden = true;
+	keyboardPoint = middle;
+	snap.mode = project.snap.mode;
+	snap.spacing = project.snap.spacing;
+	snapSelect.value = snap.mode;
+	gridOptions.querySelector<HTMLInputElement>(`input[value="${snap.spacing}"]`)!.checked = true;
+	const candidates = originCandidates();
+	const findOrigin = (origin?: OriginReference) => origin && candidates.find(candidate => originValue(candidate) === originValue(origin));
+	setSnapOrigin("grid", findOrigin(project.snap.origin));
+	for (const {index, guide, radius, angle} of guideControls) {
+		const saved = project.snap.guides[index];
+		guide.kind = saved.kind;
+		guide.radius = saved.radius;
+		guide.angle = saved.angle;
+		radius.value = number(saved.radius);
+		angle.value = number(saved.angle);
+		setSnapOrigin(index, findOrigin(saved.origin));
+	}
+	resizeCanvas();
 }
 
 function commit(next: Stroke[], selection = selected): void {
@@ -586,34 +773,47 @@ function activateTool(next: typeof tool): void {
 	renderBoard();
 }
 
-function updateStroke(stroke: Stroke): void {
-	commit(strokes.map(item => item.id === stroke.id ? stroke : item));
+function replaceStroke(stroke: Stroke): Stroke[] {
+	return strokes.map(item => item.id === stroke.id ? stroke : item);
 }
 
 function deleteSelected(): void {
 	const stroke = selectedStroke();
 	if (!stroke) return;
 	clearDraft();
-	const next = strokes.filter(item => item.id !== stroke.id);
+	tool = "select";
+	let next = strokes.filter(item => item.id !== stroke.id);
+	if (tangentResolver(next).issue()) {
+		// Keep the last tangent of any directly affected curve if another curve still depends on it.
+		const tangency = tangentResolver(strokes);
+		next = next.map(item => ends.some(end => tangentReference(item, end) === stroke.id) ? tangency.shape(item) : item);
+	}
 	selected = next.at(-1)?.id;
 	commit(next);
 }
 
-function placeGuidePoint(point?: Point): void {
-	const origin = snap.origin ?? middle;
-	if (!point) drawingError = "Click one of the endpoint dots to set the origin.";
-	else if ((picking === "toward" || picking === "perpendicular") && same(point, origin)) {
-		drawingError = "Pick a point away from the origin to set the angle.";
+function placeGuidePoint(at: Point, picker: Picker): void {
+	if (picker.kind === "origin") {
+		const candidate = pickSnapOrigin(at);
+		if (candidate) setSnapOrigin(picker.key, candidate);
+		else drawingError = "Choose an endpoint or arc center to set the origin.";
 	} else {
-		if (picking === "origin") setSnapOrigin(point);
-		else if (picking === "radius") {
-			snap.radius = distance(origin, point);
-			radiusInput.value = number(snap.radius);
+		const point = pickEndpoint(at) ?? clamp(at, canvas);
+		const {guide, radius, angle} = guideControls[picker.index];
+		const origin = guide.origin ?? middle;
+		if (picker.kind === "radius") {
+			guide.radius = distance(origin, point);
+			radius.value = number(guide.radius);
 		} else {
-			const degrees = Math.atan2(origin.y - point.y, point.x - origin.x) * 180 / Math.PI;
-			snap.angle = ((degrees + (picking === "perpendicular" ? 90 : 0)) % 180 + 180) % 180;
-			angleInput.value = number(snap.angle);
+			if (same(point, origin)) drawingError = "Pick a point away from the line origin to set the angle.";
+			else {
+				const degrees = Math.atan2(origin.y - point.y, point.x - origin.x) * 180 / Math.PI;
+				guide.angle = ((degrees + (picker.kind === "perpendicular" ? 90 : 0)) % 180 + 180) % 180;
+				angle.value = number(guide.angle);
+			}
 		}
+	}
+	if (!drawingError) {
 		picking = undefined;
 		renderSnapControls();
 	}
@@ -622,10 +822,10 @@ function placeGuidePoint(point?: Point): void {
 }
 
 function place(at: Point): void {
-	const point = aim(at);
 	drawingError = "";
-	if (picking) return placeGuidePoint(point);
+	if (picking) return placeGuidePoint(at, picking);
 	if (tool === "select") return;
+	const point = aim(at);
 	if (!point) drawingError = tool === "arc" && draft.length === 2
 		? "This snap guide misses the bisector. Choose another guide or turn snapping off."
 		: "This snap guide falls outside the canvas.";
@@ -649,41 +849,47 @@ function fromClient(event: MouseEvent): Point {
 	return new DOMPoint(event.clientX, event.clientY).matrixTransform(board.getScreenCTM()!.inverse());
 }
 
+function moveDragTarget(drag: DragTarget, snapped: SnapResult): DragPreview | {error: string} {
+	const {point} = snapped;
+	if (same(point, drag.original)) return {...snapped, strokes};
+	if (drag.kind === "endpoint") return {...snapped, ...moveEndpoint(strokes, drag.original, point)};
+
+	const stroke = strokes.find(item => item.id === drag.stroke);
+	let moved: Stroke;
+	if (drag.kind === "center" && stroke?.kind === "arc") moved = {...stroke, center: point};
+	else if (drag.kind === "handle" && stroke?.kind === "bezier") {
+		if (same(point, stroke[drag.end])) return {error: "Keep the handle away from its endpoint."};
+		moved = {...stroke, [handleKeys[drag.end]]: point};
+	} else return {error: "The stroke is no longer available."};
+	const next = replaceStroke(moved);
+	const issue = tangentResolver(next).issue();
+	return issue ? {error: tangentErrors[issue]} : {...snapped, strokes: next};
+}
+
 function previewPointDrag(event: PointerEvent, drag: PointDrag): void {
 	if (!drag.active && distance(drag.press, {x: event.clientX, y: event.clientY}) < 3) return;
+	if (tool !== "select") {
+		clearDraft();
+		tool = "select";
+	}
 	drag.active = true;
-	drag.preview = undefined;
 	const at = add(fromClient(event), drag.offset);
 	const hitRadius = snap.mode === "grid" ? undefined : 1.3;
 	const existing = drag.kind === "endpoint" && !event.altKey ? pickEndpoint(at, hitRadius, drag.original) : undefined;
-	const options = {range: pointHitRadius(), original: drag.original};
-	const snapped: SnapResult | undefined = existing ? {point: existing} : drag.kind === "handle" && drag.axis
-		? snapTangentHandle(at, snap, canvas, drag.axis, options)
-		: snapPoint(at, snap, canvas, {...options, axis: drag.kind === "center" ? drag.axis : undefined});
-	drawingError = "";
-	if (!snapped) {
-		drawingError = drag.kind === "center" ? "This snap guide misses the bisector. Choose another guide or turn snapping off."
-			: "This snap guide falls outside the canvas.";
-	} else if (same(snapped.point, drag.original)) {
-		if (snapped.reason) drag.preview = {...snapped, strokes};
+	let next = existing && moveDragTarget(drag, {point: existing});
+	if (!next || "error" in next) {
+		const options = {range: pointHitRadius(), original: drag.original};
+		const snapped = drag.kind === "center" ? snapArcCenter(at, snap, canvas, drag.axis, options)
+			: drag.kind === "handle" && drag.axis ? snapTangentHandle(at, snap, canvas, drag.axis, options)
+			: snapPoint(at, snap, canvas, options);
+		if (snapped) next = moveDragTarget(drag, snapped);
+	}
+	if (next && !("error" in next)) {
+		drag.preview = next;
+		drawingError = "";
 	} else {
-		const {point} = snapped;
-		if (drag.kind === "endpoint") {
-			const result = moveEndpoint(strokes, drag.original, point);
-			if ("error" in result) drawingError = result.error;
-			else drag.preview = {...snapped, strokes: result.strokes};
-		} else {
-			const stroke = strokes.find(item => item.id === drag.stroke);
-			if (drag.kind === "center" && stroke?.kind === "arc") {
-				drag.preview = {...snapped, strokes: strokes.map(item => item === stroke ? {...stroke, center: point} : item)};
-			} else if (drag.kind === "handle" && stroke?.kind === "bezier") {
-				if (same(point, stroke[drag.end])) drawingError = "Keep the handle away from its endpoint.";
-				else {
-					const moved = {...stroke, [handleKeys[drag.end]]: point};
-					drag.preview = {...snapped, strokes: strokes.map(item => item === stroke ? moved : item)};
-				}
-			}
-		}
+		// Keep the last valid preview when the pointer reaches a position that would break the stroke.
+		drawingError = next?.error ?? "This snap guide falls outside the canvas.";
 	}
 	renderArtwork();
 	renderBoard();
@@ -707,7 +913,7 @@ function finishPointDrag(apply: boolean): boolean {
 board.addEventListener("pointerdown", event => {
 	if (!event.isPrimary || event.button !== 0 || pointDrag) return;
 	suppressBoardClick = false;
-	if (tool !== "select" || picking) return;
+	if (picking) return;
 
 	const pointer = fromClient(event);
 	const target = pickDragTarget(pointer);
@@ -800,6 +1006,33 @@ draftSweep.addEventListener("click", () => {
 remove.addEventListener("click", deleteSelected);
 widthSelect.addEventListener("change", resizeCanvas);
 
+saveProjectButton.addEventListener("click", () => {
+	downloadProject("symmaker", currentProject());
+	projectStatus.textContent = "Project saved.";
+});
+
+openProjectButton.addEventListener("click", () => projectFile.click());
+projectFile.addEventListener("change", async () => {
+	const file = projectFile.files?.[0];
+	projectFile.value = "";
+	if (!file || openProjectButton.disabled) return;
+	openProjectButton.disabled = saveProjectButton.disabled = true;
+	try {
+		const project = await readSymmakerProject(file);
+		if ((strokes.length || draft.length || history.length || future.length)
+			&& !window.confirm("Replace the current Symmaker drawing with this project?")) {
+			projectStatus.textContent = "Drawing kept.";
+			return;
+		}
+		restoreProject(project);
+		projectStatus.textContent = "Project opened.";
+	} catch (error) {
+		projectStatus.textContent = error instanceof Error ? error.message : "Could not open the project.";
+	} finally {
+		openProjectButton.disabled = saveProjectButton.disabled = false;
+	}
+});
+
 function updateSnap(): void {
 	drawingError = "";
 	renderGrid();
@@ -812,15 +1045,17 @@ snapSelect.addEventListener("change", () => {
 	renderSnapControls();
 	updateSnap();
 });
-originSelect.addEventListener("change", () => {
-	picking = undefined;
-	setSnapOrigin(endpoints()[Number(originSelect.value)]);
-	renderSnapControls();
-	updateSnap();
-});
-for (const target of Object.keys(pickButtons) as (keyof typeof pickButtons)[]) {
-	pickButtons[target].addEventListener("click", () => {
-		picking = picking === target ? undefined : target;
+for (const {key, select} of originControls) {
+	select.addEventListener("change", () => {
+		picking = undefined;
+		setSnapOrigin(key, originCandidates().find(candidate => originValue(candidate) === select.value));
+		renderSnapControls();
+		updateSnap();
+	});
+}
+for (const {pick, button} of pickControls) {
+	button.addEventListener("click", () => {
+		picking = picking === pick ? undefined : pick;
 		drawingError = "";
 		if (picking) board.focus();
 		renderSnapControls();
@@ -831,14 +1066,23 @@ gridOptions.addEventListener("change", event => {
 	snap.spacing = (event.target as HTMLInputElement).value as GridSpacing;
 	updateSnap();
 });
-for (const field of ["radius", "angle"] as const) {
-	const input = field === "radius" ? radiusInput : angleInput;
-	input.addEventListener("input", () => {
-		if (!input.validity.valid || !Number.isFinite(input.valueAsNumber)) return;
-		snap[field] = input.valueAsNumber;
+for (const control of guideControls) {
+	const {guide, type} = control;
+	type.addEventListener("change", () => {
+		guide.kind = type.value as SnapGuide["kind"];
+		picking = undefined;
+		renderSnapControls();
 		updateSnap();
 	});
-	input.addEventListener("blur", () => { input.value = number(snap[field]); });
+	for (const field of ["radius", "angle"] as const) {
+		const input = control[field];
+		input.addEventListener("input", () => {
+			if (!input.validity.valid || !Number.isFinite(input.valueAsNumber)) return;
+			guide[field] = input.valueAsNumber;
+			updateSnap();
+		});
+		input.addEventListener("blur", () => { input.value = number(guide[field]); });
+	}
 }
 strokeSelect.addEventListener("change", () => {
 	clearDraft();
@@ -848,18 +1092,30 @@ strokeSelect.addEventListener("change", () => {
 });
 arcSweep.addEventListener("change", () => {
 	const stroke = selectedStroke();
-	if (stroke?.kind === "arc") updateStroke({...stroke, clockwise: arcSweep.value === "clockwise"});
+	if (stroke?.kind === "arc") commit(replaceStroke({...stroke, clockwise: arcSweep.value === "clockwise"}));
 });
 tangents.addEventListener("change", event => {
 	const select = event.target as HTMLSelectElement;
 	const stroke = selectedStroke();
-	if (stroke?.kind === "bezier") {
-		const end = select.dataset.end as End;
-		updateStroke({...stroke, tangents: {...stroke.tangents, [end]: select.value ? Number(select.value) : undefined}});
-	} else if (stroke?.kind === "arc") {
-		const [end, line] = select.value.split(":");
-		updateStroke({...stroke, tangent: select.value ? {end: end as End, line: Number(line)} : undefined});
-	} else return;
+	if (stroke?.kind !== "bezier" && stroke?.kind !== "arc") return;
+	const [end, value] = stroke.kind === "arc" && select.value ? select.value.split(":")
+		: [stroke.kind === "arc" ? stroke.tangent?.end ?? "a" : select.dataset.end, select.value];
+	if (end !== "a" && end !== "b") return;
+	const reference = value ? Number(value) : undefined;
+	let next = replaceStroke(withTangent(stroke, end, reference));
+	let issue = tangentResolver(next).issue();
+	if (issue && reference === undefined) {
+		const resolved = tangentResolver(strokes).shape(stroke);
+		if (resolved.kind === "arc" || resolved.kind === "bezier") {
+			next = replaceStroke(withTangent(resolved, end));
+			issue = tangentResolver(next).issue();
+		}
+	}
+	if (issue) {
+		drawingError = tangentErrors[issue];
+		renderStrokeControls();
+		renderBoard();
+	} else commit(next);
 	get<HTMLSelectElement>(select.id).focus();
 });
 example.addEventListener("click", () => {
@@ -883,10 +1139,10 @@ example.addEventListener("click", () => {
 document.addEventListener("keydown", event => {
 	const field = event.target instanceof Element ? event.target.closest("input, select, textarea, [contenteditable]") : null;
 	const key = event.key.toLowerCase();
-	if (key === "backspace" && tool === "select" && (!field || field.tagName === "SELECT")
+	if ((key === "backspace" || key === "delete") && (!field || field.tagName === "SELECT")
 		&& !event.metaKey && !event.ctrlKey && !event.altKey) {
 		event.preventDefault();
-		if (!event.repeat) deleteSelected();
+		if (key === "delete" || !event.repeat) deleteSelected();
 		return;
 	}
 	if (field) return;
@@ -904,7 +1160,6 @@ document.addEventListener("keydown", event => {
 		const next = shortcuts.get(key);
 		if (next) activateTool(next);
 		if (key === "escape") cancel.click();
-		if (key === "delete" && tool === "select") deleteSelected();
 	}
 });
 
@@ -933,6 +1188,25 @@ copy.addEventListener("click", async () => {
 		exportStatus.textContent = "SVG source selected. Press Ctrl+C or ⌘C to copy.";
 	}
 	exportStatus.hidden = false;
+});
+
+sendToFontMaker.addEventListener("click", async () => {
+	if (sendingToFontMaker || !source.value) return;
+	const size = exportSize.value;
+	const svg = source.value;
+	sendingToFontMaker = true;
+	sendToFontMaker.disabled = true;
+	try {
+		const artwork = await readArtwork(`Symmaker (${size}).svg`, svg);
+		const [glyph] = await addGlyphs([artwork]);
+		exportStatus.textContent = `Added as ${tokenFor(glyph.slot)} in Font Maker.`;
+	} catch (error) {
+		exportStatus.textContent = error instanceof Error ? error.message : "Could not add the symbol to Font Maker.";
+	} finally {
+		sendingToFontMaker = false;
+		sendToFontMaker.disabled = !source.value;
+		exportStatus.hidden = false;
+	}
 });
 
 resizeCanvas();

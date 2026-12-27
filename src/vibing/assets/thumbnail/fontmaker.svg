@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="450" viewBox="0 0 800 450">
+  <defs>
+    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="11" cy="11" r="1.2" fill="#a58abb"/>
+    </pattern>
+  </defs>
+  <path fill="#e9def6" d="M0 0h800v450H0z"/>
+  <path fill="url(#dots)" opacity=".5" d="M0 0h800v450H0z"/>
+  <g fill="#fbf8ff" stroke="#b39acc" stroke-width="2">
+    <rect x="92" y="92" width="184" height="266" rx="19"/>
+    <rect x="308" y="92" width="184" height="266" rx="19"/>
+    <rect x="524" y="92" width="184" height="266" rx="19"/>
+  </g>
+  <path d="M113 278h142m74 0h142m74 0h142" fill="none" stroke="#d6c5eb" stroke-width="2"/>
+  <g fill="none" stroke="#533194" stroke-width="11" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M150 242v-42c0-42 68-52 76-12M151 222h57"/>
+    <path d="M368 208a33 33 0 1 1 33 33m0 0-23-20m23 20 25 8"/>
+    <path d="M568 200h96m-48-44v89m-32-66 64 54m0-54-64 54"/>
+  </g>
+  <g fill="#655779" font-family="monospace" font-size="24" text-anchor="middle">
+    <text x="184" y="320">[000]</text><text x="400" y="320">[001]</text><text x="616" y="320">[002]</text>
+  </g>
+</svg>

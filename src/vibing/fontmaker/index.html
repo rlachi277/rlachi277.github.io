@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Font Maker</title>
+	<link rel="icon" type="image/png" href="../assets/favicon.png">
+	<link rel="stylesheet" href="./style.css">
+	<script type="module" src="./app.js"></script>
+</head>
+<body>
+	<header class="topbar">
+		<nav aria-label="Vibing tools"><a href="../">← Vibing</a><a href="../symmaker/">Symmaker ↗</a></nav>
+	</header>
+	<main>
+		<header class="heading">
+			<h1>Font Maker<span>.</span></h1>
+			<p>Combine SVGs into a font for tokens like <code>[000]</code>.</p>
+		</header>
+		<div class="workspace">
+			<section class="panel library" aria-labelledby="glyph-title">
+				<div class="section-title"><h2 id="glyph-title">Symbols</h2><output id="glyph-count">0 symbols</output></div>
+				<label id="upload-zone" class="upload-zone">
+					<input id="svg-files" type="file" accept=".svg,image/svg+xml" multiple>
+					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-4 4 4-4 4 4M4 16v4h16v-4"></path></svg>
+					<span>Choose SVG files</span>
+					<small>or drop them here</small>
+				</label>
+				<p id="library-status" class="status" role="status"></p>
+				<button id="chart" class="chart" type="button">Download [000]–[199] chart</button>
+				<ul id="glyphs" class="glyphs"></ul>
+			</section>
+			<div class="sidebar">
+				<section class="panel" aria-labelledby="project-title">
+					<h2 id="project-title">Project</h2>
+					<p class="status">Project files keep your SVGs, token slots, and font settings editable.</p>
+					<div class="downloads">
+						<button id="open-project" type="button">Open project</button>
+						<button id="save-project" type="button">Save project</button>
+					</div>
+					<input id="project-file" type="file" accept=".json,application/json" hidden>
+					<p id="project-status" class="status" role="status"></p>
+				</section>
+				<section class="panel" aria-labelledby="build-title">
+					<h2 id="build-title">Build font</h2>
+					<label class="field" for="family">Font family</label>
+					<input id="family" type="text" value="Vibing Symbols" maxlength="64">
+					<button id="build" type="button" class="primary" disabled>Build OpenType font</button>
+					<p id="build-status" class="status" role="status"></p>
+					<div id="downloads" class="downloads" hidden>
+						<a id="font-download" class="button" download>Font (.ttf)</a>
+						<a id="map-download" class="button" download>Token map</a>
+					</div>
+				</section>
+				<section class="panel" aria-labelledby="converter-title">
+					<h2 id="converter-title">Text converter</h2>
+					<label class="field" for="sample">Text with tokens</label>
+					<textarea id="sample" rows="3" spellcheck="false">가나다 [000] 라마바 [001] · 2026</textarea>
+					<label class="field" for="converted">Converted text</label>
+					<textarea id="converted" rows="3" readonly spellcheck="false" aria-describedby="converter-help"></textarea>
+					<button id="copy-converted" type="button" disabled>Copy converted text</button>
+					<p id="converter-help" class="status">Apply the downloaded font to the pasted text.</p>
+					<p id="converter-status" class="status" role="status"></p>
+				</section>
+			</div>
+		</div>
+	</main>
+</body>
+</html>

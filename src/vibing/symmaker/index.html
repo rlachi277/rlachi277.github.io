@@ -28,10 +28,18 @@
 				<h1>Symmaker<span>.</span></h1>
 				<p>Draw an SVG symbol that fits alongside Korean text.</p>
 			</div>
-			<button id="download" class="primary" type="button" disabled>
-				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></svg>
-				<span id="download-label">Download large SVG</span>
-			</button>
+			<div class="heading-actions">
+				<div class="project-actions">
+					<button id="open-project" type="button">Open project</button>
+					<button id="save-project" type="button">Save project</button>
+					<button id="download" class="primary" type="button" disabled>
+						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></svg>
+						<span id="download-label">Download large SVG</span>
+					</button>
+				</div>
+				<input id="project-file" type="file" accept=".json,application/json" hidden>
+				<p id="project-status" class="small" role="status"></p>
+			</div>
 		</header>
 
 		<div class="workspace">
@@ -88,7 +96,7 @@
 							<g id="drag-guides" clip-path="url(#ink-clip)" aria-hidden="true"></g>
 							<g id="cursor" aria-hidden="true"></g>
 						</svg>
-						<span id="board-keys" class="sr-only">Use the arrow keys to move the drawing cursor and Enter to place a point. In Select mode, press Backspace or Delete to remove the selected stroke, or drag its points, Bézier handles, or free arc center. Matched Bézier handles follow the tangent guide. Escape cancels a stroke or a drag. Hold Alt to avoid joining an existing endpoint.</span>
+						<span id="board-keys" class="sr-only">Use the arrow keys to move the drawing cursor and Enter to place a point. Drag an existing endpoint, Bézier handle, or free arc center to switch to Select and move it. Backspace or Delete switches to Select and removes the selected stroke. Matched Bézier handles follow the tangent guide. Escape cancels a stroke or a drag. Hold Alt to avoid joining an existing endpoint.</span>
 					</div>
 				</div>
 				<div class="drawing-footer">
@@ -111,12 +119,12 @@
 						<label for="snap">Snap to</label>
 						<select id="snap">
 							<option value="grid">Grid</option>
-							<option value="polar">Distance or direction</option>
+							<option value="guides">Line/circle</option>
 							<option value="off">Off</option>
 						</select>
 					</div>
 					<div id="snap-options">
-						<div class="field">
+						<div id="grid-origin-options" class="field">
 							<label for="origin">Origin</label>
 							<div class="joined">
 								<select id="origin"><option value="center">Image center</option></select>
@@ -131,24 +139,12 @@
 								<label><input type="radio" name="spacing" value="12"><span>1/12</span></label>
 							</div>
 						</fieldset>
-						<div id="polar-options" hidden>
+						<div id="guide-options" hidden>
 							<div class="field">
-								<label for="snap-radius">Radius</label>
-								<div class="number-field">
-									<input id="snap-radius" aria-describedby="radius-units" type="number" min="0" step="any" value="25">
-									<span id="radius-units">% of canvas height</span>
-								</div>
-								<button id="pick-radius" type="button" aria-pressed="false">Pick radius point</button>
-							</div>
-							<div class="field">
-								<label for="snap-angle">Angle</label>
-								<div class="number-field">
-									<input id="snap-angle" aria-describedby="angle-units" type="number" min="0" max="180" step="any" value="0">
-									<span id="angle-units">° counterclockwise from +x</span>
-								</div>
-								<div class="angle-actions">
-									<button id="pick-toward" type="button" aria-pressed="false">Toward point</button>
-									<button id="pick-perpendicular" type="button" aria-pressed="false">Perpendicular</button>
+								<label for="shared-origin">Set both origins</label>
+								<div class="joined">
+									<select id="shared-origin"><option value="center">Image center</option></select>
+									<button id="pick-shared-origin" type="button" aria-label="Pick a point for both origins" aria-pressed="false" disabled>Pick point</button>
 								</div>
 							</div>
 						</div>
@@ -158,7 +154,7 @@
 				<section id="stroke-settings" class="panel settings" aria-labelledby="stroke-title" hidden>
 					<div class="section-heading">
 						<h2 id="stroke-title">Stroke</h2>
-						<button id="remove" class="subtle danger" type="button" title="Delete selected stroke (Backspace or Delete in Select mode)" disabled>Delete</button>
+						<button id="remove" class="subtle danger" type="button" title="Delete selected stroke (Backspace or Delete)" disabled>Delete</button>
 					</div>
 					<label class="sr-only" for="stroke-select">Select stroke</label>
 					<select id="stroke-select"><option value="">Select a stroke</option></select>
@@ -191,6 +187,10 @@
 						<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>
 						<span id="copy-label">Copy large SVG</span>
 					</button>
+					<div class="fontmaker-actions">
+						<button id="send-to-fontmaker" type="button" disabled>Add to Font Maker</button>
+						<a href="../fontmaker/" target="_blank" rel="noopener">Open Font Maker ↗</a>
+					</div>
 					<p id="export-status" role="status" hidden></p>
 					<details id="source-details" hidden>
 						<summary>SVG source</summary>
