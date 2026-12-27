@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="450" viewBox="0 0 800 450">
+  <defs>
+    <linearGradient id="background" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#e9dcfb"/>
+      <stop offset="1" stop-color="#c4a9ed"/>
+    </linearGradient>
+    <pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse">
+      <circle cx="9" cy="9" r="1" fill="#8560bd" opacity=".36"/>
+    </pattern>
+  </defs>
+  <path fill="url(#background)" d="M0 0h800v450H0z"/>
+  <path fill="url(#dots)" d="M0 0h800v450H0z"/>
+  <rect x="216" y="46" width="374" height="374" rx="23" fill="#513477" opacity=".14"/>
+  <rect x="213" y="38" width="374" height="374" rx="23" fill="#faf8fd" stroke="#c8b4e4" stroke-width="2"/>
+  <g transform="translate(250 75) scale(3)">
+    <path fill="#fdfcff" stroke="#d2c8e2" stroke-width=".4" d="M0 0h100v100H0z"/>
+    <path fill="none" stroke="#e0d8eb" stroke-width=".32" d="M25 0v100M50 0v100M75 0v100M0 25h100M0 50h100M0 75h100"/>
+    <path fill="none" stroke="#9a84bd" stroke-width=".55" d="M0 6V0h6m88 0h6v6m0 88v6h-6M6 100H0v-6"/>
+    <circle cx="50" cy="50" r=".75" fill="#9275c5"/>
+    <path d="M25 75V43m45-1a26.195 26.195 0 0 1-18 36" fill="none" stroke="#271b3c" stroke-width="6" stroke-linecap="round"/>
+    <path d="M25 43c0-22 24-16 37-16" fill="none" stroke="#5c36b2" stroke-width="6" stroke-linecap="round"/>
+    <path d="M25 43V21m37 6H49" stroke="#9a77db" stroke-width=".45" stroke-dasharray="1.5 1.25"/>
+    <g fill="white" stroke="#7d60af" stroke-width=".55">
+      <circle cx="25" cy="21" r="1.4"/><circle cx="49" cy="27" r="1.4"/>
+      <circle cx="25" cy="43" r="1.4"/><circle cx="62" cy="27" r="1.4"/>
+      <circle cx="25" cy="75" r="1.4"/><circle cx="70" cy="42" r="1.4"/><circle cx="52" cy="78" r="1.4"/>
+    </g>
+  </g>
+</svg>

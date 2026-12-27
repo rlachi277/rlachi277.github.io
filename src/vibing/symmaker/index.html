@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<link rel="icon" href="../assets/favicon.png" type="image/png">
+	<link rel="stylesheet" href="./style.css">
+	<script type="module" src="./app.js"></script>
+	<title>Symmaker</title>
+</head>
+<body>
+	<header class="topbar">
+		<div class="topbar-inner">
+			<a href="../" class="back-link"><span aria-hidden="true">←</span> Vibing</a>
+			<div class="history" role="group" aria-label="History">
+				<button id="undo" type="button" aria-label="Undo" title="Undo (Ctrl/⌘ Z)" disabled>
+					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 15-5-5 5-5M3 10h11a5 5 0 0 1 0 10h-4"/></svg>
+				</button>
+				<button id="redo" type="button" aria-label="Redo" title="Redo (Ctrl/⌘ Shift Z)" disabled>
+					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m16 15 5-5-5-5m5 5H10a5 5 0 0 0 0 10h4"/></svg>
+				</button>
+			</div>
+		</div>
+	</header>
+	<main>
+		<header class="page-heading">
+			<div>
+				<h1>Symmaker<span>.</span></h1>
+				<p>Draw an SVG symbol that fits alongside Korean text.</p>
+			</div>
+			<button id="download" class="primary" type="button" disabled>
+				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></svg>
+				<span id="download-label">Download large SVG</span>
+			</button>
+		</header>
+
+		<div class="workspace">
+			<section class="panel drawing" aria-labelledby="drawing-title">
+				<div class="panel-bar">
+					<h2 id="drawing-title">Drawing</h2>
+					<div class="canvas-width">
+						<label for="symbol-width">Symbol width</label>
+						<select id="symbol-width">
+							<option value="0.5">Half-width</option>
+							<option value="0.75">0.75-width</option>
+							<option value="1" selected>Full-width</option>
+							<option value="1.5">1.5-width</option>
+							<option value="2">Double-width</option>
+						</select>
+					</div>
+					<div id="tools" class="tool-group" role="group" aria-label="Drawing tool">
+						<button type="button" data-tool="select" aria-pressed="false" title="Select (V)">
+							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 3 14 10-7 1-3 6z"/></svg><span>Select</span>
+						</button>
+						<button type="button" data-tool="point" aria-pressed="false" title="Point (P)">
+							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12h0" stroke-width="6"/></svg><span>Point</span>
+						</button>
+						<button type="button" data-tool="line" aria-pressed="true" title="Line (L)">
+							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="5" r="2"/></svg><span>Line</span>
+						</button>
+						<button type="button" data-tool="bezier" aria-pressed="false" title="Bézier (B)">
+							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18c0-15 14 3 14-12"/><circle cx="5" cy="18" r="2"/><circle cx="19" cy="6" r="2"/></svg><span>Bézier</span>
+						</button>
+						<button type="button" data-tool="arc" aria-pressed="false" title="Arc (A)">
+							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18A14 14 0 0 1 19 4"/><circle cx="5" cy="18" r="2"/><circle cx="19" cy="4" r="2"/></svg><span>Arc</span>
+						</button>
+					</div>
+				</div>
+				<div class="board-area">
+					<div id="board-frame" class="board-frame">
+						<svg id="board" viewBox="-5 -5 110 110" tabindex="0" aria-label="Drawing canvas" aria-describedby="drawing-hint board-keys">
+							<defs>
+								<clipPath id="board-clip"><rect id="board-clip-rect"/></clipPath>
+								<clipPath id="ink-clip"><rect id="ink-clip-rect"/></clipPath>
+							</defs>
+							<rect id="board-paper" class="paper"/>
+							<g clip-path="url(#board-clip)">
+								<path id="board-axes" class="axes"/>
+								<g id="grid-guides"></g>
+							</g>
+							<g id="artwork" clip-path="url(#ink-clip)"></g>
+							<g clip-path="url(#board-clip)">
+								<g id="guides" aria-hidden="true"></g>
+							</g>
+							<g id="draft" clip-path="url(#ink-clip)" aria-hidden="true"></g>
+							<path id="board-corners" class="corners"/>
+							<g id="points" aria-hidden="true"></g>
+							<g id="drag-guides" clip-path="url(#ink-clip)" aria-hidden="true"></g>
+							<g id="cursor" aria-hidden="true"></g>
+						</svg>
+						<span id="board-keys" class="sr-only">Use the arrow keys to move the drawing cursor and Enter to place a point. In Select mode, press Backspace or Delete to remove the selected stroke, or drag its points, Bézier handles, or free arc center. Matched Bézier handles follow the tangent guide. Escape cancels a stroke or a drag. Hold Alt to avoid joining an existing endpoint.</span>
+					</div>
+				</div>
+				<div class="drawing-footer">
+					<div class="drawing-status">
+						<p id="drawing-hint" role="status">Place the start point.</p>
+						<output id="coordinates" aria-live="off">x — &nbsp; y —</output>
+					</div>
+					<div class="board-actions">
+						<button id="example" type="button" class="subtle">Try example</button>
+						<button id="draft-sweep" type="button" class="subtle" hidden></button>
+						<button id="cancel" type="button" class="subtle" hidden>Cancel</button>
+					</div>
+				</div>
+			</section>
+
+			<aside class="inspector" aria-label="Drawing settings and export">
+				<section class="panel settings" aria-labelledby="snap-title">
+					<h2 id="snap-title">Snapping</h2>
+					<div class="field">
+						<label for="snap">Snap to</label>
+						<select id="snap">
+							<option value="grid">Grid</option>
+							<option value="polar">Distance or direction</option>
+							<option value="off">Off</option>
+						</select>
+					</div>
+					<div id="snap-options">
+						<div class="field">
+							<label for="origin">Origin</label>
+							<div class="joined">
+								<select id="origin"><option value="center">Image center</option></select>
+								<button id="pick-origin" type="button" aria-pressed="false" disabled>Pick point</button>
+							</div>
+						</div>
+						<fieldset id="grid-options" class="field">
+							<legend>Grid spacing (of canvas height)</legend>
+							<div class="fractions">
+								<label><input type="radio" name="spacing" value="8" checked><span>1/8</span></label>
+								<label><input type="radio" name="spacing" value="10"><span>1/10</span></label>
+								<label><input type="radio" name="spacing" value="12"><span>1/12</span></label>
+							</div>
+						</fieldset>
+						<div id="polar-options" hidden>
+							<div class="field">
+								<label for="snap-radius">Radius</label>
+								<div class="number-field">
+									<input id="snap-radius" aria-describedby="radius-units" type="number" min="0" step="any" value="25">
+									<span id="radius-units">% of canvas height</span>
+								</div>
+								<button id="pick-radius" type="button" aria-pressed="false">Pick radius point</button>
+							</div>
+							<div class="field">
+								<label for="snap-angle">Angle</label>
+								<div class="number-field">
+									<input id="snap-angle" aria-describedby="angle-units" type="number" min="0" max="180" step="any" value="0">
+									<span id="angle-units">° counterclockwise from +x</span>
+								</div>
+								<div class="angle-actions">
+									<button id="pick-toward" type="button" aria-pressed="false">Toward point</button>
+									<button id="pick-perpendicular" type="button" aria-pressed="false">Perpendicular</button>
+								</div>
+							</div>
+						</div>
+					</div>
+				</section>
+
+				<section id="stroke-settings" class="panel settings" aria-labelledby="stroke-title" hidden>
+					<div class="section-heading">
+						<h2 id="stroke-title">Stroke</h2>
+						<button id="remove" class="subtle danger" type="button" title="Delete selected stroke (Backspace or Delete in Select mode)" disabled>Delete</button>
+					</div>
+					<label class="sr-only" for="stroke-select">Select stroke</label>
+					<select id="stroke-select"><option value="">Select a stroke</option></select>
+					<div id="arc-sweep-field" class="field" hidden>
+						<label for="arc-sweep">Arc direction</label>
+						<select id="arc-sweep">
+							<option value="clockwise">Clockwise</option>
+							<option value="counterclockwise">Counterclockwise</option>
+						</select>
+					</div>
+					<div id="tangents" hidden></div>
+				</section>
+
+				<section class="panel settings export" aria-labelledby="export-title">
+					<h2 id="export-title">Inline preview</h2>
+					<p class="font-label">Pretendard GOV Regular</p>
+					<div id="specimen" class="specimen" lang="ko">
+						<div>가나다<span id="preview-large" class="preview-symbol" aria-hidden="true"></span>라마바</div>
+						<div>이 기호 <span id="preview-small" class="preview-symbol" aria-hidden="true"></span>를 문장에 넣습니다.</div>
+					</div>
+					<p id="canvas-crop" class="small" role="status" hidden>Some strokes extend beyond the export area.</p>
+					<div class="field">
+						<label for="export-size">Export version</label>
+						<select id="export-size">
+							<option value="large" selected>Large text</option>
+							<option value="small">Small text</option>
+						</select>
+					</div>
+					<button id="copy" type="button" disabled>
+						<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>
+						<span id="copy-label">Copy large SVG</span>
+					</button>
+					<p id="export-status" role="status" hidden></p>
+					<details id="source-details" hidden>
+						<summary>SVG source</summary>
+						<textarea id="source" aria-label="SVG source" rows="6" readonly spellcheck="false"></textarea>
+						<p class="small">Paste SVG source directly into HTML. For a downloaded SVG used as an image, set its width to <code id="image-width"></code>, height to <code>1em</code>, and vertical alignment to <code id="image-align"></code>.</p>
+					</details>
+				</section>
+			</aside>
+		</div>
+	</main>
+</body>
+</html>
