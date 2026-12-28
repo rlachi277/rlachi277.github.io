@@ -38,7 +38,7 @@ export const SERI_HOOKS: SeriHook[] = [
 			return {
 				type: 'svg',
 				variant: {
-					inner: DOMPurify.sanitize(el.innerHTML, {
+					outer: DOMPurify.sanitize(el.outerHTML, {
 						USE_PROFILES: {svg: true, svgFilters: true},
 						NAMESPACE: "http://www.w3.org/2000/svg",
 					}),
@@ -50,7 +50,7 @@ export const SERI_HOOKS: SeriHook[] = [
 		} else if (el.tagName === "math") {
 			return {
 				type: 'math',
-				variant: {inner: DOMPurify.sanitize(el.innerHTML, {
+				variant: {outer: DOMPurify.sanitize(el.outerHTML, {
 					USE_PROFILES: {mathMl: true},
 					NAMESPACE: "http://www.w3.org/1998/Math/MathML",
 				})},

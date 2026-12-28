@@ -58,6 +58,8 @@ p:not(hgroup p) {
 	&[data-color="sy"] { --c: #F9DA78; --ch: #F9DA78; --ca: #F9DA78; }
 	&[data-color="sg"] { --c: #9DC384; --ch: #9DC384; --ca: #9DC384; }
 	&[data-color="sb"] { --c: #789DE5; --ch: #789DE5; --ca: #789DE5; }
+	&[data-color="sym"] { font-family: 'Cycsymbol Classic', var(--font); }
+	&[data-color="sym"]:is(:hover, :focus-visible, :active) { color: var(--c-1); }
 }
 
 .colorbox {

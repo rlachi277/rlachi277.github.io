@@ -1,0 +1,7 @@
+@font-face {
+	font-family: 'Cycsymbol Classic';
+	font-weight: 400;
+	font-style: normal;
+	font-display: block;
+	src: url('./cycsymbol-classic.ttf') format('truetype');
+}

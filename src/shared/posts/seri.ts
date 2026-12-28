@@ -363,8 +363,10 @@ export function deseri(data: SeriData, cur: string, init: boolean = false, hooks
 		}
 		break;
 	case 'math':
+		if (data.variant?.outer != null) return (data.variant?.outer as string);
 		return `<math>${data.variant?.inner}</math>`;
 	case 'svg':
+		if (data.variant?.outer != null) return (data.variant?.outer as string);
 		return `<svg${
 			data.variant?.width != null ? ` width="${sani(data.variant?.width.toString())}"` : ''
 		}${
