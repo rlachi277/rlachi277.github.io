@@ -192,7 +192,7 @@ function addToCell(cell: HTMLElement | null, src: string) {
 	if (cell === null) return;
 	if (isInCell(cell, src)) return false;
 	const img = document.createElement("img");
-	img.setAttribute("src",`/assets/newscript/${src}.svg`);
+	img.setAttribute("src",`/assets/newscript/first/${src}.svg`);
 	cell.append(img);
 	cell.setAttribute(`data-${src}`, "1");
 	return true;
@@ -201,7 +201,7 @@ function addToCell(cell: HTMLElement | null, src: string) {
 function removeFromCell(cell: HTMLElement | null, src: string) {
 	if (cell === null) return;
 	if (!isInCell(cell, src)) return false;
-	$(`[src="/assets/newscript/${src}.svg"]`, cell).remove();
+	$(`[src="/assets/newscript/first/${src}.svg"]`, cell).remove();
 	cell.removeAttribute(`data-${src}`);
 	return true;
 }

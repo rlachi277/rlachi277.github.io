@@ -21,6 +21,7 @@ const entries = {
   "kimclweb/gallery/entry": "kimclweb/gallery/entries/entry",
   "kimclweb/dobby-timer/entry": "kimclweb/dobby-timer/entries/entry",
 
+  "newscript/old": "newscript/entries/old",
   "newscript/normal": "newscript/entries/normal",
   "newscript/base64": "newscript/entries/base64",
   "newscript/newer": "newscript/entries/newer",
@@ -86,7 +87,8 @@ const html: Record<string, HtmlTemplate> = {
     return acc;
   }, {}),
 
-  "newscript/index": {chunks: ["newscript/normal"]},
+  "newscript/indexold": {chunks: ["newscript/old"]},
+  "newscript/indexf": {chunks: ["newscript/normal"]},
   "newscript/index64": {chunks: ["newscript/base64"]},
   "newscript/indexnew": {chunks: ["newscript/newer"]},
   "newscript/indexai": {chunks: ["newscript/aitest"]},

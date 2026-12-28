@@ -1,14 +1,12 @@
-import { pipeline, AutoTokenizer, PreTrainedTokenizer, FeatureExtractionPipeline } from '@huggingface/transformers';
+import type { PreTrainedTokenizer, FeatureExtractionPipeline } from '@huggingface/transformers';
 import { $, d$n } from '../query';
 
 export async function setup() {
-	console.log("hi");
+	let module = await import('@huggingface/transformers');
 
 	const model = 'Xenova/all-MiniLM-L6-v2';
-
-	const tokenizer = await AutoTokenizer.from_pretrained(model);
-
-	const extractor = await pipeline(
+	const tokenizer = await module.AutoTokenizer.from_pretrained(model);
+	const extractor = await module.pipeline(
 		'feature-extraction',
 		model
 	);
@@ -17,6 +15,8 @@ export async function setup() {
 		generate(tokenizer, extractor)
 	});
 	$("#export").on("click", exportSVG);
+
+	console.log("hi");
 }
 
 function exportSVG() {

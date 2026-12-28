@@ -37,7 +37,7 @@ a:active { color: var(--c-linka); text-decoration: underline; }
 	inline-size: 934px;
 	padding: 18px;
 	padding-right: 29px;
-	background-color: black;
+	background-color: var(--c-bg);
 	position: relative;
 }
 
